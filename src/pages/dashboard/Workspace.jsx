@@ -1,12 +1,10 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react'
-import { Link, Outlet, useOutletContext, useLocation } from 'react-router-dom'
+import { useState, useMemo, useCallback } from 'react'
+import { Link, Outlet, useOutletContext, useLocation, useNavigate } from 'react-router-dom'
 import useFetchAPI from '../../hooks/useFetchAPI'
+import { isDemoMode, isDemoExhausted, incrementDemo, demoRemaining, clearDemoMode } from '../../utils/demo'
 import {
   HiOutlineDocumentDuplicate,
-  HiOutlineChevronDown,
-  HiOutlineChevronUp,
   HiOutlineClipboardCopy,
-  HiOutlineRefresh,
   HiOutlineClock,
   HiOutlineDatabase,
   HiOutlineExclamationCircle,
@@ -22,7 +20,6 @@ const METHOD_COLORS = {
   DELETE: 'text-red-400',
 }
 
-// Build URL from base + params without causing infinite loops
 function buildURL(base, params) {
   const baseURL = base.split('?')[0]
   const query = params
@@ -35,44 +32,41 @@ function buildURL(base, params) {
 const Workspace = () => {
   const { setRecentRequests } = useOutletContext()
   const location = useLocation()
+  const navigate = useNavigate()
 
   const [params,  setParams]  = useState([{ key: '', value: '' }])
   const [headers, setHeaders] = useState([{ key: '', value: '' }])
-  const [apiHeaders, setAPIHeaders] = useState({})
   const [apiURL,  setApiURL]  = useState('')
   const [method,  setMethod]  = useState('GET')
   const [body,    setBody]    = useState('{\n  "key": "value"\n}')
   const [type,    setType]    = useState('json')
-  const [showResponseHeaders, setShowResponseHeaders] = useState(false)
   const [responseTab, setResponseTab] = useState('body')
+  const [showDemoModal, setShowDemoModal] = useState(false)
+  const [demoLeft, setDemoLeft] = useState(() => isDemoMode() ? demoRemaining() : null)
 
-  const prevParamsRef = useRef(params)
+  const apiHeaders = useMemo(() => {
+    const combined = {}
+    headers.forEach(h => { if (h.key.trim()) combined[h.key] = h.value })
+    return combined
+  }, [headers])
 
   const { loading, response, sendRequest } = useFetchAPI()
 
-  // Sync params into URL — only when params actually change, not when apiURL changes
-  useEffect(() => {
-    if (prevParamsRef.current === params) return
-    prevParamsRef.current = params
-    setApiURL(prev => buildURL(prev, params))
-  }, [params])
-
-  // Sync headers object
-  useEffect(() => {
-    const combined = {}
-    headers.forEach(h => { if (h.key.trim()) combined[h.key] = h.value })
-    setAPIHeaders(combined)
-  }, [headers])
-
   const handleSend = useCallback(() => {
     if (!apiURL.trim()) return
-    sendRequest({ url: apiURL, method, headers: apiHeaders, body, type })
+    if (isDemoExhausted()) { setShowDemoModal(true); return }
+    const finalURL = buildURL(apiURL, params)
+    sendRequest({ url: finalURL, method, headers: apiHeaders, body, type })
+    if (isDemoMode()) {
+      incrementDemo()
+      setDemoLeft(demoRemaining())
+    }
     setRecentRequests(prev => {
-      const entry = { method, url: apiURL }
-      const exists = prev.some(r => r.url === apiURL && r.method === method)
+      const entry = { method, url: finalURL }
+      const exists = prev.some(r => r.url === finalURL && r.method === method)
       return exists ? prev : [entry, ...prev].slice(0, 30)
     })
-  }, [apiURL, method, apiHeaders, body, type, sendRequest, setRecentRequests])
+  }, [apiURL, params, method, apiHeaders, body, type, sendRequest, setRecentRequests])
 
   const handleKeyDown = (e) => {
     if (e.key === 'Enter') { e.preventDefault(); handleSend() }
@@ -80,8 +74,31 @@ const Workspace = () => {
 
   const activeTab = TABS.find(t => location.pathname.includes(t)) || 'params'
 
+  const handleSignIn = () => { clearDemoMode(); navigate('/') }
+
   return (
-    <div className="flex flex-col h-full w-full overflow-hidden rounded-lg border border-slate-700/50 bg-slate-900">
+    <div className="relative flex flex-col h-full w-full overflow-hidden rounded-lg border border-slate-700/50 bg-slate-900">
+
+      {/* ─── Demo Banner ─── */}
+      {demoLeft !== null && (
+        <div className={`flex items-center justify-between px-4 py-1.5 text-xs border-b ${
+          demoLeft <= 2
+            ? 'bg-amber-500/10 border-amber-500/30 text-amber-400'
+            : 'bg-blue-500/10 border-blue-500/20 text-blue-400'
+        }`}>
+          <span>
+            Demo mode — <strong>{demoLeft}</strong> free request{demoLeft !== 1 ? 's' : ''} remaining
+          </span>
+          <button onClick={handleSignIn} className="underline hover:no-underline font-medium">
+            Sign in for unlimited
+          </button>
+        </div>
+      )}
+
+      {/* ─── Demo Exhausted Modal ─── */}
+      {showDemoModal && (
+        <DemoModal onSignIn={handleSignIn} onClose={() => setShowDemoModal(false)} />
+      )}
 
       {/* ─── URL Bar ─── */}
       <div className="flex items-center gap-2 px-3 py-2.5 border-b border-slate-700/60 bg-slate-800/40">
@@ -127,7 +144,7 @@ const Workspace = () => {
       </div>
 
       {/* ─── Request Tab Content ─── */}
-      <div className="flex-none max-h-[240px] overflow-y-auto">
+      <div className="flex-none max-h-60 overflow-y-auto">
         <Outlet context={{ params, setParams, headers, setHeaders, body, setBody, type, setType }} />
       </div>
 
@@ -136,8 +153,6 @@ const Workspace = () => {
         <ResponseBox
           responseDetail={response}
           loadingData={loading}
-          showHeaders={showResponseHeaders}
-          setShowHeaders={setShowResponseHeaders}
           responseTab={responseTab}
           setResponseTab={setResponseTab}
         />
@@ -170,7 +185,7 @@ const Spinner = () => (
   </svg>
 )
 
-const ResponseBox = ({ responseDetail: r, loadingData, showHeaders, setShowHeaders, responseTab, setResponseTab }) => {
+const ResponseBox = ({ responseDetail: r, loadingData, responseTab, setResponseTab }) => {
   const getStatusColor = (code) => {
     if (!code) return 'text-slate-500 bg-slate-700/30'
     if (code >= 200 && code < 300) return 'text-green-400 bg-green-400/10'
@@ -252,7 +267,7 @@ const ResponseBox = ({ responseDetail: r, loadingData, showHeaders, setShowHeade
       {responseTab === 'body' && (
         <div className="flex-1 overflow-auto p-4">
           {r.data !== null ? (
-            <pre className="text-xs font-mono text-slate-300 whitespace-pre-wrap break-words leading-relaxed">
+            <pre className="text-xs font-mono text-slate-300 whitespace-pre-wrap wrap-break-word leading-relaxed">
               {formatJSON(r.data)}
             </pre>
           ) : (
@@ -295,4 +310,30 @@ const Chip = ({ icon, label }) => (
   <span className="flex items-center gap-1 text-xs text-slate-400 bg-slate-700/40 px-2 py-0.5 rounded">
     {icon} {label}
   </span>
+)
+
+const DemoModal = ({ onSignIn, onClose }) => (
+  <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm">
+    <div className="bg-slate-800 border border-slate-700 rounded-2xl p-8 max-w-sm w-full mx-4 shadow-2xl text-center">
+      <div className="w-12 h-12 bg-amber-500/20 rounded-full flex items-center justify-center mx-auto mb-4">
+        <HiOutlineExclamationCircle size={26} className="text-amber-400" />
+      </div>
+      <h2 className="text-white font-semibold text-lg mb-2">Demo limit reached</h2>
+      <p className="text-slate-400 text-sm mb-6">
+        You've used all your free demo requests. Sign in to get unlimited access.
+      </p>
+      <button
+        onClick={onSignIn}
+        className="w-full py-2.5 bg-blue-500 hover:bg-blue-600 text-white font-semibold rounded-lg transition-all mb-3"
+      >
+        Sign in
+      </button>
+      <button
+        onClick={onClose}
+        className="w-full py-2 text-sm text-slate-500 hover:text-slate-300 transition-all"
+      >
+        Dismiss
+      </button>
+    </div>
+  </div>
 )

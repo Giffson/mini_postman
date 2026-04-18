@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { HiOutlineLightningBolt, HiOutlineEye, HiOutlineEyeOff, HiOutlineArrowRight } from 'react-icons/hi'
+import { setDemoMode, clearDemoMode, DEMO_LIMIT } from '../../utils/demo'
 
 const Login = () => {
   const navigate = useNavigate()
@@ -18,6 +19,7 @@ const Login = () => {
     // Simulate auth — replace with real API call
     setTimeout(() => {
       setLoading(false)
+      clearDemoMode()
       navigate('/dashboard/workspace/params')
     }, 800)
   }
@@ -102,10 +104,10 @@ const Login = () => {
 
           <button
             type="button"
-            onClick={() => navigate('/dashboard/workspace/params')}
+            onClick={() => { setDemoMode(); navigate('/dashboard/workspace/params') }}
             className="mt-4 w-full py-2.5 rounded-lg border border-slate-700 hover:border-slate-600 hover:bg-slate-700/40 text-sm text-slate-400 hover:text-slate-200 font-medium transition-all"
           >
-            Continue without account →
+            Try demo — {DEMO_LIMIT} free requests →
           </button>
         </div>
 
